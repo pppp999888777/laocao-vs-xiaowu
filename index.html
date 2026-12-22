@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>老曹大战小吴 · 五子棋</title>
+<meta name="description" content="老曹和小吴的在线五子棋对战">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>⚫</text></svg>">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="bg-dots"></div>
+
+<main id="app">
+  <header class="title">
+    <span class="t-name t1">老曹</span>
+    <span class="t-vs">大战</span>
+    <span class="t-name t2">小吴</span>
+  </header>
+
+  <section class="players">
+    <div class="pcard" id="card1">
+      <canvas class="avatar" data-who="1" width="120" height="120"></canvas>
+      <div class="pinfo">
+        <div class="pname">老曹 <span class="me-tag" id="me1">你</span></div>
+        <div class="pscore" id="score1">0</div>
+      </div>
+    </div>
+    <div class="vs-badge">VS</div>
+    <div class="pcard" id="card2">
+      <canvas class="avatar" data-who="2" width="120" height="120"></canvas>
+      <div class="pinfo">
+        <div class="pname">小吴 <span class="me-tag" id="me2">你</span></div>
+        <div class="pscore" id="score2">0</div>
+      </div>
+    </div>
+  </section>
+
+  <div class="status" id="status"><span class="dot" id="netdot"></span><span id="statusText">准备中…</span></div>
+
+  <div class="board-wrap" id="boardWrap">
+    <canvas id="board"></canvas>
+    <canvas id="fx"></canvas>
+    <div class="emo-layer" id="emoLayer"></div>
+  </div>
+  <div class="hint" id="hint"></div>
+
+  <section class="toolbar">
+    <button class="btn" id="btnUndo">↩️ 悔棋</button>
+    <button class="btn" id="btnReset">🔄 重开</button>
+    <button class="btn" id="btnShare">🔗 邀请</button>
+    <button class="btn icon" id="btnSound" title="声音">🔊</button>
+  </section>
+  <section class="emojis" id="emojis">
+    <button data-e="👍">👍</button><button data-e="😂">😂</button><button data-e="😭">😭</button>
+    <button data-e="😤">😤</button><button data-e="🤔">🤔</button><button data-e="🐢">🐢</button>
+    <button data-e="💪">💪</button><button data-e="❤️">❤️</button>
+  </section>
+</main>
+
+<!-- 大厅 -->
+<div class="overlay" id="lobby">
+  <div class="panel">
+    <h1>老曹 <small>大战</small> 小吴</h1>
+    <p class="sub">卡通五子棋 · 在线对战</p>
+    <p class="q">你是谁？</p>
+    <div class="who-pick">
+      <button class="who" data-who="1"><canvas class="avatar" data-who="1" width="160" height="160"></canvas><b>我是老曹</b></button>
+      <button class="who" data-who="2"><canvas class="avatar" data-who="2" width="160" height="160"></canvas><b>我是小吴</b></button>
+    </div>
+    <button class="btn big ghost" id="btnLocal">📱 同一台设备上两人轮流下</button>
+  </div>
+</div>
+
+<!-- 邀请 -->
+<div class="overlay hidden" id="sharePanel">
+  <div class="panel">
+    <h2>把链接发给<span id="shareTo">小吴</span> 💌</h2>
+    <p class="sub">对方打开链接就能直接开打</p>
+    <div class="linkbox"><input id="shareLink" readonly><button class="btn" id="btnCopy">复制</button></div>
+    <p class="room">房间号 <b id="roomCode">------</b></p>
+    <button class="btn big" id="btnShareClose">好的</button>
+  </div>
+</div>
+
+<!-- 结果 -->
+<div class="overlay hidden" id="winPanel">
+  <div class="panel">
+    <canvas class="avatar big" id="winAvatar" width="200" height="200"></canvas>
+    <h2 id="winTitle">老曹 赢啦！</h2>
+    <p class="sub" id="winSub"></p>
+    <button class="btn big" id="btnAgain">再来一局 🎲</button>
+    <button class="btn big ghost" id="btnWinClose">看看棋盘</button>
+  </div>
+</div>
+
+<!-- 对方请求 -->
+<div class="overlay hidden" id="askPanel">
+  <div class="panel">
+    <h2 id="askTitle">对方想悔棋</h2>
+    <div class="row">
+      <button class="btn big" id="btnAskYes">同意</button>
+      <button class="btn big ghost" id="btnAskNo">不行</button>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<script src="logic.js"></script>
+<script src="game.js"></script>
+</body>
+</html>
