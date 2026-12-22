@@ -15,8 +15,10 @@
 
 ## 技术说明
 - 纯静态网页（HTML + CSS + JavaScript），放在 GitHub Pages 上，不需要自己的服务器
-- 联机用 [PeerJS](https://github.com/peers/peerjs)（MIT 许可）做浏览器之间的直连（WebRTC），用 PeerJS 的免费公共服务器帮两边"牵线"
-- 如果一直连不上：多半是某一方的网络（比如公司网络、部分手机热点）不允许直连，换个网络（比如都用家里 Wi-Fi）再试；微信里打不开就用手机浏览器打开
+- 联机通过公共 MQTT 中转服务器传消息：同时连 [EMQX](https://www.emqx.com/zh/mqtt/public-mqtt5-broker) 和 [HiveMQ](https://www.hivemq.com/mqtt/public-mqtt-broker/) 两家免费公共服务器，每步棋两边都发、自动去重。只要有一家两个人都能连上就能玩，**不同国家也可以**
+- MQTT 客户端用的是 [MQTT.js](https://github.com/mqttjs/MQTT.js)（MIT 许可）
+- 公共服务器谁都能连，所以别在游戏里发隐私内容（这里只传棋步和表情）
+- 如果一直连不上：先刷新页面；微信里打不开就用手机浏览器打开
 
 ## 文件
 - `index.html` 页面

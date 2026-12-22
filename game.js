@@ -443,7 +443,8 @@
       dot = mode === 'host' && !everConnected ? 'wait' : 'off';
       text = mode === 'host'
         ? (everConnected ? `${NAME[other(me)]} 掉线了，等 TA 重新打开链接…` : `等 ${NAME[other(me)]} 加入…点“邀请”发链接`)
-        : netNote || '正在连接房间…';
+        : netNote || (brokersUp() ? '等房主打开页面…' : '正在连接中转服务器…');
+      if (!brokersUp() && clients.length) text = '连不上中转服务器，检查一下网络…';
     } else {
       dot = 'on';
       text = state.winner ? endText() : turn === me ? '轮到你啦 ✨' : `等 ${NAME[turn]} 落子…`;
@@ -471,87 +472,84 @@
   function save() { try { localStorage.setItem(key(), JSON.stringify({ state, me, mode })); } catch { } }
   function load(m = mode) { try { const r = JSON.parse(localStorage.getItem(key(m))); return r && G.valid(r.state) ? r : null; } catch { return null; } }
 
-  // ---------- 联机（PeerJS / WebRTC） ----------
-  const ICE = [
-    { urls: 'stun:stun.miwifi.com:3478' },
-    { urls: 'stun:stun.chat.bilibili.com:3478' },
-    { urls: 'stun:stun.cloudflare.com:3478' },
-    { urls: 'stun:stun.l.google.com:19302' },
+  // ---------- 联机：通过公共 MQTT 中转服务器传消息 ----------
+  // 同时连两家中转（EMQX、HiveMQ），每条消息两边都发，收到重复的自动丢掉。
+  // 只要任何一家两边都能连上就能玩，跨国也行。
+  const BROKERS = [
+    'wss://broker.emqx.io:8084/mqtt',
+    'wss://broker.hivemq.com:8884/mqtt',
   ];
-  const peerOpts = { config: { iceServers: ICE }, debug: 1 };
-  const hostId = r => 'lcxw-gomoku-v1-' + r.toLowerCase();
-  let peer = null, conn = null, everConnected = false, netNote = '', retryTimer = 0;
+  const cid = Math.random().toString(36).slice(2, 10);
+  let clients = [], topic = '', partner = null, lastSeen = 0, everConnected = false, netNote = '';
+  let welcomed = false;
+  const seen = new Set();
 
-  function send(msg) { if (conn && conn.open) { try { conn.send(msg); } catch (e) { console.warn(e); } } }
+  const brokersUp = () => clients.filter(c => c.connected).length;
 
-  function retry(fn, ms) { clearTimeout(retryTimer); retryTimer = setTimeout(fn, ms); }
-
-  function startHost() {
-    if (!window.Peer) { netNote = '联机组件加载失败，请刷新'; refresh(); return; }
-    peer = new Peer(hostId(room), peerOpts);
-    peer.on('open', () => refresh());
-    peer.on('connection', c => {
-      if (conn && conn !== c) { try { conn.close(); } catch { } }
-      bindConn(c);
-    });
-    peer.on('disconnected', () => { if (!peer.destroyed) try { peer.reconnect(); } catch { } });
-    peer.on('error', err => {
-      console.warn('peer', err.type, err);
-      if (err.type === 'unavailable-id') {   // 刷新页面后旧连接还没释放
-        toast('正在恢复房间…'); peer.destroy(); retry(startHost, 4000);
-      } else if (['network', 'server-error', 'socket-error', 'socket-closed'].includes(err.type)) {
-        toast('联机服务器连不上，重试中…'); peer.destroy(); retry(startHost, 5000);
-      }
-    });
+  function send(msg) {
+    if (!clients.length) return;
+    const data = JSON.stringify({ ...msg, from: cid, id: cid + '-' + Math.random().toString(36).slice(2, 10) });
+    for (const c of clients) if (c.connected) c.publish(topic, data, { qos: 1 });
   }
 
-  function startGuest() {
-    if (!window.Peer) { netNote = '联机组件加载失败，请刷新'; refresh(); return; }
-    netNote = '正在连接房间…'; refresh();
-    peer = new Peer(peerOpts);
-    peer.on('open', connectToHost);
-    peer.on('disconnected', () => { if (!peer.destroyed) try { peer.reconnect(); } catch { } });
-    peer.on('error', err => {
-      console.warn('peer', err.type, err);
-      if (err.type === 'peer-unavailable') {
-        netNote = '房主还没打开页面，等 TA 一下…'; refresh(); retry(connectToHost, 3000);
-      } else if (['network', 'server-error', 'socket-error', 'socket-closed'].includes(err.type)) {
-        netNote = '联机服务器连不上，重试中…'; refresh(); peer.destroy(); retry(startGuest, 5000);
-      }
+  function startNet() {
+    if (!window.mqtt) { netNote = '联机组件加载失败，请刷新页面'; refresh(); return; }
+    topic = 'lcxw-gomoku/v2/' + room;
+    // 测试用：?relay=0 只连 EMQX，?relay=1 只连 HiveMQ
+    const only = new URLSearchParams(location.search).get('relay');
+    const list = only ? BROKERS.filter((_, k) => only.includes(String(k))) : BROKERS;
+    clients = list.map(url => {
+      const c = mqtt.connect(url, {
+        clientId: 'lcxw_' + cid + '_' + Math.random().toString(36).slice(2, 6),
+        clean: true, keepalive: 30, reconnectPeriod: 3000, connectTimeout: 10000,
+      });
+      c.on('connect', () => { c.subscribe(topic, { qos: 1 }); greet(); refresh(); });
+      c.on('close', () => refresh());
+      c.on('error', e => console.warn('mqtt', url, e && e.message));
+      c.on('message', (_t, buf) => {
+        let m; try { m = JSON.parse(buf.toString()); } catch { return; }
+        if (!m || m.from === cid || !m.id || seen.has(m.id)) return;
+        seen.add(m.id); if (seen.size > 2000) seen.delete(seen.values().next().value);
+        if (m.to && m.to !== cid) return;
+        if (!['hello', 'welcome', 'host-up'].includes(m.t) && partner && m.from !== partner) return;
+        if (m.from === partner) lastSeen = Date.now();
+        onMsg(m);
+      });
+      return c;
     });
+    setInterval(tick, 2000);
+    refresh();
   }
 
-  function connectToHost() {
-    if (!peer || peer.destroyed || peer.disconnected) return retry(connectToHost, 2000);
-    const c = peer.connect(hostId(room), { reliable: true, serialization: 'json' });
-    bindConn(c);
-    setTimeout(() => {               // 连了 15 秒还没通，换个姿势再来
-      if (c === conn && !c.open) {
-        netNote = '连接有点慢，再试一次…'; refresh();
-        try { c.close(); } catch { }
-        retry(connectToHost, 500);
+  // 打招呼：来宾不停发 hello 直到房主回 welcome；房主上线时广播一声
+  function greet() {
+    if (mode === 'guest' && !welcomed) send({ t: 'hello', state: load()?.state || null });
+    if (mode === 'host') send({ t: 'host-up' });
+  }
+
+  let pingN = 0;
+  function tick() {
+    if (++pingN % 2 === 0 && partner) send({ t: 'ping', to: partner });
+    if (mode === 'guest' && !welcomed && pingN % 2 === 1) greet();
+    const alive = !!partner && Date.now() - lastSeen < 15000 && brokersUp() > 0;
+    if (alive !== connected) {
+      connected = alive;
+      if (alive) { everConnected = true; netNote = ''; }
+      else {
+        toast(`${NAME[other(me)] || '对方'} 好像掉线了…`);
+        if (mode === 'guest') { welcomed = false; netNote = '断开了，正在重连…'; }
       }
-    }, 15000);
-  }
-
-  function bindConn(c) {
-    conn = c;
-    c.on('open', () => {
-      if (c !== conn) return;
-      connected = true; everConnected = true; netNote = '';
-      if (mode === 'guest') send({ t: 'hello', state: load()?.state || null });
       refresh();
-    });
-    c.on('data', d => { if (c === conn) onMsg(d); });
-    c.on('close', () => {
-      if (c !== conn) return;
-      connected = false;
-      if (mode === 'guest') { netNote = '断开了，正在重连…'; retry(connectToHost, 2000); }
-      toast('对方断开了连接');
-      refresh();
-    });
-    c.on('error', e => console.warn('conn', e));
+    } else if (!alive) refresh();
   }
+
+  function setPartner(from) {
+    partner = from; lastSeen = Date.now();
+    if (!connected) { connected = true; everConnected = true; netNote = ''; }
+  }
+
+  // 兼容原来的调用名
+  const startHost = startNet, startGuest = startNet;
 
   function adopt(s) {
     if (!G.valid(s)) return;
@@ -566,19 +564,29 @@
   function onMsg(m) {
     if (!m || typeof m !== 'object') return;
     switch (m.t) {
-      case 'hello':        // 房主收到：合并进度，告诉对方 TA 是谁
+      case 'hello': {      // 房主收到：合并进度，告诉对方 TA 是谁
         if (mode !== 'host') return;
+        const fresh = m.from !== partner || !connected;
+        setPartner(m.from);
         if (G.valid(m.state)) state = G.newer(state, m.state);
         save();
-        send({ t: 'welcome', you: other(me), state });
-        toast(`${NAME[other(me)]} 进来啦！开打 🥊`);
+        send({ t: 'welcome', to: m.from, you: other(me), state });
+        if (fresh) toast(`${NAME[other(me)]} 进来啦！开打 🥊`);
         hide('sharePanel'); refresh();
+        break;
+      }
+      case 'host-up':      // 房主刚上线（比如刷新了页面）：来宾重新打招呼
+        if (mode === 'guest') { welcomed = false; greet(); }
         break;
       case 'welcome':
         if (mode !== 'guest') return;
+        if (welcomed && m.from === partner) return;
+        setPartner(m.from); welcomed = true;
         me = m.you;
         adopt(m.state);
         toast(`连上啦！你是 ${NAME[me]} ✨`);
+        break;
+      case 'ping':
         break;
       case 'move': {
         const ok = m.round === state.round && m.n === state.moves.length
@@ -626,7 +634,8 @@
 
   document.querySelectorAll('#lobby .who').forEach(b => b.onclick = () => {
     mode = 'host'; me = +b.dataset.who; room = randomRoom();
-    history.replaceState(null, '', '?room=' + room);
+    const relay = new URLSearchParams(location.search).get('relay');
+    history.replaceState(null, '', '?room=' + room + (relay ? '&relay=' + relay : ''));
     save(); hide('lobby'); refresh(); startHost(); openShare();
   });
   $('btnLocal').onclick = () => {
